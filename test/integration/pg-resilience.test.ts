@@ -129,6 +129,22 @@ describe("PostgreSQL adapter resilience", () => {
     }
   });
 
+  it("does not report a successful transaction after a swallowed SQL error", async () => {
+    await expect(
+      database.db.transaction(async (tx) => {
+        await tx.query("insert into resilience_domain (note) values ('rolled back')");
+        await tx.query("select 1 / 0").catch(() => undefined);
+        return "not persisted";
+      }),
+    ).rejects.toThrow(/rolled back/i);
+    expect(await domainNotes()).toEqual([]);
+    // A known rollback leaves the pool usable.
+    await database.db.transaction(async (tx) => {
+      await tx.query("insert into resilience_domain (note) values ('next transaction')");
+    });
+    expect(await domainNotes()).toEqual(["next transaction"]);
+  });
+
   it("recovers a persisted receipt after a simulated lost COMMIT response", async () => {
     const normalAuthority = createAuthority({
       db: database.db,

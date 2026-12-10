@@ -55,7 +55,7 @@ The payload passed to `validate` is a deep-frozen copy of the persisted JSON. Mu
 | Guarantee | Mechanism |
 |---|---|
 | No duplicated committed effect | `unique (scope, idempotency_key)` + immutable receipts; replays return the stored receipt |
-| No hallucinated state | `validate` runs against live rows at propose time; `apply` must re-check the invariant at commit |
+| Live domain validation | `validate` runs against live rows at propose time; `apply` must re-check the invariant at commit |
 | Same-action concurrency | `SELECT ... FOR UPDATE` on the action row; different keys need domain constraints, conditional SQL or locks |
 | Holds expire cleanly | TTL starts when `validate` approves; PostgreSQL `clock_timestamp()` is authoritative; `commit` materializes `expired` + event before throwing; `get` reports effective expiry without writing |
 | Audit events | `cg_events` records state changes; append-only is an application convention, not database-enforced |
@@ -76,6 +76,8 @@ The payload passed to `validate` is a deep-frozen copy of the persisted JSON. Mu
 - `commit` locks the action row, then evaluates expiry with PostgreSQL `clock_timestamp()`. If the hold is expired, it updates `expired`, inserts the `expired` event, commits, and only then throws `E_HOLD_EXPIRED`. Retries do not duplicate the event.
 - `get` reports an effective `expired` status for a `held` row whose expiry has passed, without writing anything. `committed` and `rejected` rows are never rewritten by this rule.
 - Revival is serialized with `commit` by the row lock. Whichever transaction acquires the lock first defines the order; neither path duplicates `expired` or `committed` events.
+
+A revived action keeps its original action ID. It is not a one-time approval token; if approval must be fresh after expiry, enforce that separately in the host.
 
 ## Adapters
 
@@ -111,7 +113,7 @@ Drivers that only speak tagged templates still work: adapt their raw-query path 
 
 `fromPg` attaches an `error` listener to the checked-out client, removes it before release, marks the connection broken when it fires, and calls `release(error)` so a broken client is destroyed instead of returning to the pool as healthy.
 
-Errors before `COMMIT` roll back the transaction and are rethrown unchanged; PostgreSQL codes such as `40P01` and `40001` remain available to the consumer. If `COMMIT` itself fails with a transport error or a connection-class SQLSTATE, the outcome is unknown: `fromPg` throws `PgCommitUnknownError` with the original `cause` and SQLSTATE in `code` when available. Reconcile by calling `commit(actionId)` again or `propose` with the same idempotency key and payload. The adapter does not retry callbacks or external effects.
+Errors before `COMMIT` roll back the transaction and are rethrown unchanged; PostgreSQL codes such as `40P01` and `40001` remain available to the consumer. If `COMMIT` itself fails with a transport error, a connection-class SQLSTATE or SQLSTATE `40003`, the outcome is unknown: `fromPg` throws `PgCommitUnknownError` with the original `cause` and SQLSTATE in `code` when available. Reconcile by calling `commit(actionId)` again or `propose` with the same idempotency key and payload. The adapter does not retry callbacks or external effects. A `ROLLBACK` command tag in response to `COMMIT` is a known failure, not success; a failed rollback causes the connection to be discarded.
 
 ## Why not X
 
@@ -123,9 +125,11 @@ Errors before `COMMIT` roll back the transaction and are rethrown unchanged; Pos
 
 ## Exactly-once, precisely
 
+The authority requires a single database transaction on one connection and normal PostgreSQL durability guarantees. Do not delete committed identities while retries may still arrive. The callback must not commit, roll back or otherwise control the authority-owned transaction.
+
 Inside your database, commits are exactly-once: a repeated `commit` returns the same receipt and never runs the effect twice. `apply` itself may run more than once if an earlier transaction rolls back; the guarantee is at-most-once for the committed database effect, not for callback execution.
 
-Payloads and results must be JSON-compatible. The authority validates them before use, rejects unstable JavaScript values, and stores a void `apply` result as `null`. The first commit returns the receipt persisted by PostgreSQL, so replay and `get` return the same representation.
+Payloads and results must be plain JSON-compatible values accepted by PostgreSQL JSONB. Array entries must be own enumerable data properties; accessors, inherited entries, holes and custom prototypes are rejected. The authority validates them before use, rejects unstable JavaScript values, and stores a void `apply` result as `null`. The first commit returns the receipt persisted by PostgreSQL, so replay and `get` return the same representation.
 
 If your `apply` calls an external service, pass its idempotency key along too (Stripe has one, for example). Durability here plus an idempotency key there is what makes retries safe end to end. That combination is usually called effectively-once, and it is the honest name for the whole chain. For messaging or multi-step external work, use an outbox/inbox or a durable workflow; neither is built into this library.
 

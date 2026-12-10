@@ -189,6 +189,9 @@ function assertJsonValue(
     }
 
     if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) {
+        throw new AuthorityError(code, `${path} is not a plain array`);
+      }
       for (const key of Object.getOwnPropertyNames(value)) {
         if (key === "length") continue;
         if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length) {
@@ -196,10 +199,14 @@ function assertJsonValue(
         }
       }
       for (let index = 0; index < value.length; index += 1) {
-        if (!(index in value)) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (!descriptor) {
           throw new AuthorityError(code, `${path}[${index}] is a hole`);
         }
-        assertJsonValue(value[index], `${path}[${index}]`, ancestors, code);
+        if (!("value" in descriptor) || !descriptor.enumerable) {
+          throw new AuthorityError(code, `${path}[${index}] must be an enumerable data property`);
+        }
+        assertJsonValue(descriptor.value, `${path}[${index}]`, ancestors, code);
       }
       return;
     }
@@ -419,13 +426,13 @@ export function createAuthority(options: AuthorityOptions): Authority {
         }
 
         const resultValue = result === undefined ? null : result;
-        serializeJson(resultValue, "result", "E_INVALID_RESULT");
+        const resultJson = serializeJson(resultValue, "result", "E_INVALID_RESULT");
         const receipt: Receipt = {
           actionId: row.id,
           actionType: row.action_type,
           idempotencyKey: row.idempotency_key,
           committedAt: new Date().toISOString(),
-          result: resultValue,
+          result: JSON.parse(resultJson),
         };
         const updated = await tx.query<ActionRow>(
           "update cg_actions set status = 'committed', receipt = $2::jsonb, updated_at = clock_timestamp() where id = $1 returning *",
