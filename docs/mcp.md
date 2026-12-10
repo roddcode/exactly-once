@@ -67,6 +67,7 @@ The adapter is a tool surface, not an authorization boundary.
 
 - The server does not authenticate clients or authorize actions. The host must authenticate, enforce tenant/session isolation, and decide whether `commit_action` needs human approval.
 - `commit_action` is directly invocable by the model. Do not expose it to untrusted agents without a host-side approval or policy gate; tool annotations are hints, not security controls.
+- Generate or bind stable idempotency keys in the trusted host; a model-generated fresh key on retry defeats identity deduplication.
 - `scope` is fixed per authority and is a namespace, not authentication. Use one authority/server per tenant or wrap the tools to bind the session to a scope.
 - Apply rate limits, payload size/depth limits and retention policies in the host. The MCP `payload` schema accepts a JSON object; arrays and scalar payloads are rejected by the tool even though the core accepts them.
 - `get_action` can return a receipt result. Treat it as sensitive data; redact logs and responses as needed.

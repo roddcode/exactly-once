@@ -90,3 +90,25 @@ describe("ActionRejected", () => {
     expect(rejection.alternatives).toEqual([{ slot: "jueves-1600" }]);
   });
 });
+
+describe("JSON array contract", () => {
+  it("rejects array accessors without invoking them", async () => {
+    const payload = [1];
+    let reads = 0;
+    Object.defineProperty(payload, "0", { get: () => ++reads });
+    const authority = createAuthority({ db: neverCalled, actions: [ping] });
+    await expect(
+      authority.propose("ping", payload, { idempotencyKey: "getter" }),
+    ).rejects.toMatchObject({ code: "E_INVALID_PAYLOAD" });
+    expect(reads).toBe(0);
+  });
+
+  it("rejects inherited array indices and custom array prototypes", async () => {
+    const payload = Array(1);
+    Object.setPrototypeOf(payload, Object.assign(Object.create(Array.prototype), { 0: 1 }));
+    const authority = createAuthority({ db: neverCalled, actions: [ping] });
+    await expect(
+      authority.propose("ping", payload, { idempotencyKey: "inherited" }),
+    ).rejects.toMatchObject({ code: "E_INVALID_PAYLOAD" });
+  });
+});

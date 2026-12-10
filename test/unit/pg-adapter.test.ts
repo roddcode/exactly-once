@@ -193,3 +193,42 @@ describe("fromPg transaction resilience", () => {
     expect(client.listenerCount).toBe(0);
   });
 });
+
+describe("transaction completion", () => {
+  it("does not report success when PostgreSQL responds to COMMIT with ROLLBACK", async () => {
+    const client = new FakeClient(async (sql) => ({
+      rows: [],
+      ...(sql === "commit" ? { command: "ROLLBACK" } : {}),
+    }));
+    const db = fromPg(new FakePool(client));
+    await expect(db.transaction(async () => "not persisted")).rejects.toThrow(/rolled back/i);
+    expect(client.releases).toEqual([undefined]);
+  });
+
+  it("classifies SQLSTATE 40003 as an unknown outcome", async () => {
+    const failure = connectionError("40003", "statement completion unknown");
+    const client = new FakeClient(async (sql) => {
+      if (sql === "commit") throw failure;
+      return { rows: [] };
+    });
+    await expect(fromPg(new FakePool(client)).transaction(async () => 1)).rejects.toMatchObject({
+      outcome: "unknown",
+      code: "40003",
+    });
+  });
+
+  it("discards a client if rollback fails even without a known connection error code", async () => {
+    const failure = new Error("rollback failed");
+    const client = new FakeClient(async (sql) => {
+      if (sql === "rollback") throw failure;
+      return { rows: [] };
+    });
+    const original = new Error("callback failed");
+    await expect(
+      fromPg(new FakePool(client)).transaction(async () => {
+        throw original;
+      }),
+    ).rejects.toBe(original);
+    expect(client.releases).toEqual([failure]);
+  });
+});

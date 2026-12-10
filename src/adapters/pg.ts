@@ -3,6 +3,8 @@ import type { Client, Database } from "../types.js";
 /** Structural subset of a pg result. */
 export interface PgQueryResult<R> {
   readonly rows: R[];
+  /** PostgreSQL command tag, when provided by the driver. */
+  readonly command?: string;
 }
 
 /** Structural subset of `pg.Pool` / `pg.Client`. `pg.Pool` satisfies it as-is. */
@@ -76,7 +78,12 @@ function isConnectionFailure(error: unknown): boolean {
 function isAmbiguousCommitError(error: unknown): boolean {
   const code = errorCode(error);
   // A COMMIT error without a PostgreSQL SQLSTATE is a transport failure.
-  return code === undefined || isConnectionFailure(error);
+  return (
+    code === undefined ||
+    !/^[0-9A-Z]{5}$/.test(code) ||
+    code === "40003" ||
+    isConnectionFailure(error)
+  );
 }
 
 function asError(error: unknown): Error | undefined {
@@ -141,8 +148,9 @@ export function fromPg(pool: PgPool): Database {
       try {
         await connection.query("begin");
         const result = await fn(tx);
+        let completion: PgQueryResult<unknown>;
         try {
-          await connection.query("commit");
+          completion = await connection.query("commit");
         } catch (error) {
           if (isAmbiguousCommitError(error)) {
             const ambiguous = new PgCommitUnknownError(error);
@@ -150,6 +158,11 @@ export function fromPg(pool: PgPool): Database {
             throw ambiguous;
           }
           throw error;
+        }
+        // PostgreSQL can acknowledge COMMIT with a ROLLBACK command tag
+        // when the transaction is already aborted. Never return a false success.
+        if (completion.command === "ROLLBACK") {
+          throw new Error("PostgreSQL rolled back the transaction instead of committing");
         }
         return result;
       } catch (error) {
@@ -165,8 +178,10 @@ export function fromPg(pool: PgPool): Database {
             releaseError = broken;
           } else if (isConnectionFailure(error)) {
             releaseError = asError(error);
-          } else if (isConnectionFailure(rollbackError)) {
-            releaseError = asError(rollbackError);
+          } else if (rollbackError !== undefined) {
+            releaseError =
+              asError(rollbackError) ??
+              new Error("PostgreSQL rollback failed", { cause: rollbackError });
           }
         }
         throw error;

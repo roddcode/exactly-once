@@ -79,9 +79,11 @@ Retries are safe for both verbs: `propose` is idempotent by key, and `commit` re
 
 ## `PgCommitUnknownError`
 
-`fromPg` throws this when `COMMIT` was sent but the connection failed before PostgreSQL's response was received. The original error is available as `cause`; a SQLSTATE, when present, is exposed as `code`. The `outcome` is `"unknown"`: do not assume rollback.
+`fromPg` throws this when `COMMIT` has an ambiguous outcome, including transport failures and SQLSTATE `40003` (statement completion unknown). The original error is available as `cause`; a SQLSTATE, when present, is exposed as `code`. The `outcome` is `"unknown"`: do not assume rollback.
 
 Reconcile by calling `commit(actionId)` again or `propose` with the same idempotency key and payload. If the commit succeeded, both return the persisted receipt; if it did not, the hold or expired state remains.
+
+If PostgreSQL returns a `ROLLBACK` command tag in response to `COMMIT`, the adapter instead throws a normal error: the transaction did not commit. Structural pool implementations should expose the command tag on their query result.
 
 ## Timeouts and dropped connections
 

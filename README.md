@@ -3,13 +3,14 @@
 **Agents propose. The database decides.**
 
 [![npm version](https://img.shields.io/npm/v/exactly-once.svg)](https://www.npmjs.com/package/exactly-once)
+[![CI](https://github.com/roddcode/exactly-once/actions/workflows/ci.yml/badge.svg)](https://github.com/roddcode/exactly-once/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Exactly-once PostgreSQL commits for AI agent actions. Agents propose, the database decides, and retries replay the persisted receipt instead of running the effect twice.
+A TypeScript library for committing an approved agent action in PostgreSQL and replaying its persisted receipt on retries. The guarantee is at most one committed database effect for a stable action identity, not exactly one callback invocation or external HTTP request.
 
 ## The problem
 
-AI agents retry. A timeout, a crash, an ambiguous response: every one of them leads to the same move, calling the tool again. When that tool books an appointment or charges a card, the retry duplicates a real-world action. Application-level checks race the moment two requests arrive together, so the guarantee has to live in the database.
+AI agents retry. A timeout, a crash, an ambiguous response: every one of them leads to the same move, calling the tool again. When that tool books an appointment or charges a card, the retry can duplicate a real-world action. Application-level checks race the moment two requests arrive together, so the guarantee has to live in the database.
 
 ## How it works
 
@@ -17,7 +18,7 @@ AI agents retry. A timeout, a crash, an ambiguous response: every one of them le
 propose → validate against live state → hold → commit (one transaction) → receipt
 ```
 
-Three verbs: `propose`, `commit`, `get`.
+Three verbs: `propose`, `commit`, `get`. Generate the idempotency key in your application from a stable logical operation, not from a fresh model tool-call ID. Reuse that key across timeouts, restarts and retries.
 
 ## Quickstart
 
@@ -80,7 +81,7 @@ const proposal = await authority.propose(
 if (proposal.status === "approved") {
   const result = await authority.commit(proposal.actionId);
   console.log(result);
-  // Replaying `commit` returns the same receipt. Always.
+  // If committed, replaying the commit returns the persisted receipt.
 }
 ```
 
@@ -130,7 +131,7 @@ pnpm example:mcp-retry
 - **Exactly-once database effect per identity**: `(scope, key, actionType, payload)` has one committed outcome; replays return the persisted receipt.
 - **Domain-checked**: `validate` runs against live state at propose time; `apply` re-checks the domain invariant inside the commit transaction.
 - **Same-action concurrency**: a row lock serializes commits for the same action. Different keys on the same resource need conditional SQL, constraints or locks in your domain.
-- **Holds with TTL**: expired holds are never committed; `get` reports effective expiry, and reviving requires the same payload.
+- **Holds with TTL**: expiry is checked after locking the action and before running `apply`; `get` reports effective expiry, and reviving requires the same payload.
 - **Audit events**: state changes land in `cg_events`; append-only is an application convention, not database-enforced.
 - **PostgreSQL-local**: external effects are outside the transaction. Use provider idempotency keys, an outbox or a durable workflow for those.
 
@@ -140,6 +141,10 @@ pnpm example:mcp-retry
 - [`docs/errors.md`](docs/errors.md): error codes and how to handle each one.
 - [`docs/mcp.md`](docs/mcp.md): MCP server — tools, errors, agent flow.
 - [`docs/release.md`](docs/release.md): release and trusted-publishing checklist.
+
+## Related project
+
+[reactive-fsm](https://github.com/roddcode/reactive-fsm) controls which tools are advertised at each agent state. It is independent of this library: tool visibility is not authorization, and neither library replaces domain policy.
 
 ## Development
 
@@ -161,4 +166,4 @@ MIT
 
 ---
 
-Built by [roddcode](https://roddcode.com) — I build AI systems that don't fail when money is at stake. [Hablemos 30 minutos](https://roddcode.com) · [LinkedIn](https://linkedin.com/in/alejandro-alvarado-roddcode)
+Maintained by [Alejandro Alvarado](https://roddcode.com).

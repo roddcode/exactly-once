@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `fromPg` rejects a `ROLLBACK` command tag returned by `COMMIT`, reports SQLSTATE `40003` as ambiguous, and discards clients after a failed rollback.
+- JSON validation rejects array accessors, inherited indices and custom array prototypes without evaluating accessors. Commit receipt construction uses the validated serialized result.
+
+### Documentation
+
+- Clarify stable host-owned idempotency keys, revival, retention, transaction ownership and the PostgreSQL-local guarantee.
+
 ## 0.3.1 — 2026-11-13
 
 ### Changed
