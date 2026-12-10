@@ -1,10 +1,10 @@
 {
   "name": "exactly-once",
   "version": "0.3.2",
-  "description": "Exactly-once PostgreSQL commits for AI agent actions, with domain validation and persisted receipts.",
+  "description": "PostgreSQL-backed idempotency for AI agent tool calls: validate actions, commit once per identity, and replay receipts. Optional MCP adapter.",
   "license": "MIT",
   "author": "Alejandro Alvarado (roddcode) <roddcode.dev@gmail.com>",
-  "homepage": "https://roddcode.com",
+  "homepage": "https://github.com/roddcode/exactly-once#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/roddcode/exactly-once.git"
@@ -16,7 +16,11 @@
     "agent-actions",
     "postgres",
     "llm",
-    "transactions"
+    "transactions",
+    "postgresql",
+    "typescript",
+    "mcp",
+    "tool-calling"
   ],
   "packageManager": "pnpm@11.1.3",
   "type": "module",
@@ -102,5 +106,8 @@
     "vite": "8.3.8",
     "vitest": "^5.1.0",
     "zod": "4.6.7"
+  },
+  "bugs": {
+    "url": "https://github.com/roddcode/exactly-once/issues"
   }
 }
